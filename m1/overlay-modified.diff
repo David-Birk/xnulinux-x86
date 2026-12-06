@@ -80,6 +80,19 @@
  		panic("amfi interface is stale: %u", amfi->TrustCache.version);
  	}
  
+--- a/bsd/kern/ubc_subr.c
++++ b/bsd/kern/ubc_subr.c
+@@ -4433,6 +4433,10 @@
+ {
+ 	kern_return_t ret = KERN_NOT_SUPPORTED;
+ 
++	if (amfi == NULL) { /* BRING-UP (xnulinux): no AMFI kext, nothing to accelerate */
++		return 0;
++	}
++
+ #if CODE_SIGNING_MONITOR
+ 	const CEContext_t *ce_ctx = NULL;
+ 	const void *ce_legacy_ctx = NULL;
 --- a/bsd/vfs/vfs_subr.c
 +++ b/bsd/vfs/vfs_subr.c
 @@ -1199,9 +1199,12 @@
@@ -95,20 +108,27 @@
  #if CONFIG_MACF
  	struct vnode *vp;
  #endif
---- a/iokit/KernelConfigTables.cpp
-+++ b/iokit/KernelConfigTables.cpp
-@@ -35,6 +35,11 @@
- const char * gIOKernelConfigTables =
-     "("
-     "   {"
-+    "     'IOClass'         = BringupPlatform;"
-+    "     'IOProviderClass' = IOPlatformExpertDevice;"
-+    "     'IOProbeScore'    = 100:32;"
-+    "   },"
-+    "   {"
-     "     'IOClass'         = IOPanicPlatform;"
-     "     'IOProviderClass' = IOPlatformExpertDevice;"
-     "     'IOProbeScore'    = 0:32;"
+--- a/bsd/vm/vm_unix.c
++++ b/bsd/vm/vm_unix.c
+@@ -57,6 +57,7 @@
+ 
+ #include <sys/file_internal.h>
+ #include <sys/param.h>
++#include <pexpert/pexpert.h>
+ #include <sys/systm.h>
+ #include <sys/dir.h>
+ #include <sys/namei.h>
+@@ -1658,7 +1659,9 @@
+ 				error));
+ 			goto done;
+ 		}
+-		if (va.va_uid != 0) {
++		/* BRING-UP (xnulinux): test images are built without root, so allow opting out of the owner check */
++		uint32_t sr_any_owner = 0;
++		if (va.va_uid != 0 && !PE_parse_boot_argn("-sr_any_owner", &sr_any_owner, sizeof(sr_any_owner))) {
+ 			SHARED_REGION_TRACE_ERROR(
+ 				("shared_region: %p [%d(%s)] map(%p:'%s'): "
+ 				"owned by uid=%d instead of 0\n",
 --- a/iokit/Kernel/IOService.cpp
 +++ b/iokit/Kernel/IOService.cpp
 @@ -5396,7 +5396,10 @@
@@ -148,6 +168,20 @@
  	kern_return_t ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(
  		proc,
  		entitlement,
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -35,6 +35,11 @@
+ const char * gIOKernelConfigTables =
+     "("
+     "   {"
++    "     'IOClass'         = BringupPlatform;"
++    "     'IOProviderClass' = IOPlatformExpertDevice;"
++    "     'IOProbeScore'    = 100:32;"
++    "   },"
++    "   {"
+     "     'IOClass'         = IOPanicPlatform;"
+     "     'IOProviderClass' = IOPlatformExpertDevice;"
+     "     'IOProbeScore'    = 0:32;"
 --- a/iokit/bsddev/IOKitBSDInit.cpp
 +++ b/iokit/bsddev/IOKitBSDInit.cpp
 @@ -796,6 +796,23 @@

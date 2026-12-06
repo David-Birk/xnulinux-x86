@@ -32,6 +32,8 @@ _Static_assert(sizeof(struct efi_md) == 40, "EFI descriptor");
 #define BA_KSIZE 1084
 #define BA_PHYSMEM 1144
 #define BA_FSB 1152
+#define BA_FLAGS 6
+#define BA_CSR 1176
 static inline void outb(u16 p, u8 v) { __asm__ volatile("outb %0,%1" ::"a"(v), "Nd"(p)); }
 static inline u8 inb(u16 p) { u8 v; __asm__ volatile("inb %1,%0" : "=a"(v) : "Nd"(p)); return v; }
 static void putc(char c) { while (!(inb(0x3fd) & 0x20)) {} outb(0x3f8, c); }
@@ -173,6 +175,7 @@ void stub_main(u32 magic, struct mb_info *mbi) {
 	*(u32 *)(ba + BA_MEMMAP) = MM_ADDR; *(u32 *)(ba + BA_MEMMAPSZ) = nmm * sizeof(struct efi_md);
 	*(u32 *)(ba + BA_MEMMAPDESC) = sizeof(struct efi_md); *(u32 *)(ba + BA_MEMMAPVER) = 1;
 	*(u32 *)(ba + BA_KADDR) = 0x200000; *(u32 *)(ba + BA_KSIZE) = (u32)(efi_end - 0x200000);
+	*(u16 *)(ba + BA_FLAGS) = 1 << 3; *(u32 *)(ba + BA_CSR) = 0x7f; /* SIP off (kBootArgsFlagCSRActiveConfig): test images are not SIP-protected */
 	*(u32 *)(ba + BA_DT) = DT_ADDR; *(u32 *)(ba + BA_DTLEN) = build_dt((u8 *)DT_ADDR, 100000000ull, rd_addr, rd_size);
 	{ u32 rsdp = find_rsdp(); puts("m1stub: RSDP at "); puthex(rsdp); puts("\n"); if (rsdp) { u8 *rc = (u8 *)(BA_ADDR + 0x4300); mset(rc, 0, 36); mcpy(rc, (const u8 *)rsdp, ((const u8 *)rsdp)[15] >= 2 ? 36 : 20); /* XNU checksums 36 bytes even for a v1 RSDP */ build_est((u8 *)(BA_ADDR + 0x4000), (u32)rc); *(u32 *)(ba + BA_EFIST) = BA_ADDR + 0x4000; } }
 	build_kc((u8 *)(BA_ADDR + 0x5000), KERNEL_BASE + 0x200000); *(u32 *)(0x200000 + 24) |= 0x80000000u; /* MH_DYLIB_IN_CACHE */

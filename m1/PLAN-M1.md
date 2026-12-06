@@ -120,3 +120,9 @@ needs a disk driver/virtio-blk or a large RAM disk), (3) SMP, (4) replace the AM
 `bsd/dev/vioblk.c` boots in QEMU/KVM: 64 MiB device found on PCI 0:3.0, `BSD root: vb0`, HFS+ mounted, the test launchd runs and
 exits with status 42. QEMU options: `-drive file=disk.img,format=raw,if=none,id=d0,snapshot=on -device virtio-blk-pci,drive=d0,disable-modern=on`.
 Writes to the disk were not tested.
+
+## A dynamic Apple binary runs (out/boot79.log)
+`/bin/echo` from the local Tahoe installation runs through `/usr/lib/dyld` and libSystem from the shared cache, exits 0,
+and the parent collects it with wait4. Blockers fixed on the way: AMFI NULL in `ubc_subr.c` (execve of a signed binary),
+`thread_selfid` returned ENOSYS in the pthread stub, shared cache owner check (`-sr_any_owner`), SIP check (stub sets
+csrActiveConfig). Still stubbed: bsdthread_register/create (no threads yet), AMFI, code signature enforcement.

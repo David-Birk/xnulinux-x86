@@ -13,7 +13,7 @@ This repository investigates whether and how that works on x86_64. It is **resea
 | M1 | A real XNU x86_64 kernel (`xnu-12377.121.6`) boots in QEMU/KVM into userspace | done: [m1/PLAN-M1.md](m1/PLAN-M1.md) |
 | M1+ | virtio-blk driver, boots with root on a 64 MiB HFS+ disk (`rd=vb0`) | done in QEMU/KVM |
 | M2 | Loader inside the M0 world switch instead of the QEMU stub, real hardware | open |
-| M3 | dyld + libSystem from your own licensed macOS installation, real launchd | open |
+| M3 | dyld + libSystem from your own licensed macOS installation, real launchd | partial: `/bin/echo` runs through dyld and the shared cache; real launchd open |
 | M4 | WindowServer with CPU rendering | open |
 | M5 | Metal layer that maps to Vulkan | open |
 
@@ -75,6 +75,17 @@ The VM is not part of this repository. The scripts expect SSH access on `localho
 
 Never kill QEMU by name (`pkill qemu`): the macOS build VM runs under the same process name. Kill only your own PIDs.
 
+## Running a dynamic macOS binary (M3, partial)
+
+The test init forks and runs `/bin/echo`, which loads libSystem from the x86_64 dyld shared cache.
+
+- Disk image (about 7 GB, built inside the VM, never publish it): `/sbin/launchd` (the test init), `/bin/echo`,
+  `/usr/lib/dyld`, `/System/Library/dyld/dyld_shared_cache_x86_64h*`, and empty `/dev` and `/private/tmp`.
+- `VM_USER=<user> EXTRA_ARGS=-sr_any_owner m1/boot/cycle-vb.sh N <image>`
+- `-sr_any_owner` skips the root-ownership check on the shared cache, because the image is built without root.
+  The boot stub also turns SIP off. Both are bring-up shortcuts.
+- `exec` is done in a child process: for pid 1, dyld first runs libignition, which needs a boot cryptex.
+
 ## What is in `overlay/`
 
 Every file sits at the path it has in the XNU tree. New files and replaced files are mixed;
@@ -99,5 +110,12 @@ Every file sits at the path it has in the XNU tree. New files and replaced files
 
 ## License
 
-Open: no license has been chosen yet for the project as a whole (the `m0/stage1` sources carry GPL-2.0-only SPDX headers). Files in `overlay/` derive from Apple's open
-source code (XNU and HFS are under the Apple Public Source License 2.0) and keep that license; a copy is in [m1/overlay/APPLE_LICENSE](m1/overlay/APPLE_LICENSE).
+The code and documentation written for this project are under the [MIT License](LICENSE), including the new files in
+`m1/overlay/` (`bsd/dev/vioblk.c`, the `bringup_*` files, `BringupPlatform.cpp`, the SHA/MD5 constant tables and the
+AppleKeyStore stub header).
+
+Exceptions:
+
+- Files in `m0/` with a `GPL-2.0-only` SPDX header (Linux kernel modules and their test init) stay GPL-2.0-only.
+- All other files in `m1/overlay/`, and `m1/overlay-modified.diff`, derive from Apple's open source code (XNU and HFS,
+  Apple Public Source License 2.0) and keep that license; a copy is in [m1/overlay/APPLE_LICENSE](m1/overlay/APPLE_LICENSE).
