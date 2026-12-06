@@ -1,0 +1,24 @@
+# Separate repositories / third-party sources: not checked in, see README "External sources"
+/xnulinux/
+/m1/xnu/
+/m1/dvm/
+/m1/tools/
+# Copied from a licensed macOS Tahoe installation (Apple headers/SDK): never publish
+/m1/sdk/
+# Local toolchain and build output
+/m1/prefix/
+/m1/out/
+/m1/boot/stub.elf
+/m0/intel/build/
+/m0/intel/kernel/
+/m0/intel/out/
+*.ko
+*.log
+*.o
+*.img
+*.dmg
+*.cpio.gz
+# Auxiliary files
+__pycache__/
+*.swp
+.DS_Store

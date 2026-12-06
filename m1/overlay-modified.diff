@@ -1,0 +1,414 @@
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -103,6 +103,7 @@
+ bsd/dev/random/randomdev.c		standard
+ 
+ bsd/dev/memdev.c			standard
++bsd/dev/vioblk.c			standard
+ bsd/dev/mem.c				standard
+ bsd/dev/munge.c 			optional config_requires_u32_munging
+ bsd/dev/unix_startup.c			standard
+@@ -382,6 +383,47 @@
+ bsd/pthread/pthread_shims.c		standard
+ bsd/pthread/pthread_priority.c		standard
+ bsd/pthread/pthread_workqueue.c		standard
++bsd/pthread/bringup_pthread.c		standard
++bsd/hfs_encodings/hfs_encodings.c		standard
++bsd/hfs_encodings/hfs_encodinghint.c		standard
++bsd/hfs_kext/BTree.c			standard
++bsd/hfs_kext/BTreeAllocate.c			standard
++bsd/hfs_kext/BTreeMiscOps.c			standard
++bsd/hfs_kext/BTreeNodeOps.c			standard
++bsd/hfs_kext/BTreeNodeReserve.c			standard
++bsd/hfs_kext/BTreeScanner.c			standard
++bsd/hfs_kext/BTreeTreeOps.c			standard
++bsd/hfs_kext/BTreeWrapper.c			standard
++bsd/hfs_kext/CatalogUtilities.c			standard
++bsd/hfs_kext/FileExtentMapping.c			standard
++bsd/hfs_kext/FileIDsServices.c			standard
++bsd/hfs_kext/MacOSStubs.c			standard
++bsd/hfs_kext/UnicodeWrappers.c			standard
++bsd/hfs_kext/VolumeAllocation.c			standard
++bsd/hfs_kext/bringup_hfs.c			standard
++bsd/hfs_kext/hfs_attrlist.c			standard
++bsd/hfs_kext/hfs_btreeio.c			standard
++bsd/hfs_kext/hfs_catalog.c			standard
++bsd/hfs_kext/hfs_chash.c			standard
++bsd/hfs_kext/hfs_cnode.c			standard
++bsd/hfs_kext/hfs_cprotect.c			standard
++bsd/hfs_kext/hfs_endian.c			standard
++bsd/hfs_kext/hfs_extents.c			standard
++bsd/hfs_kext/hfs_fsinfo.c			standard
++bsd/hfs_kext/hfs_hotfiles.c			standard
++bsd/hfs_kext/hfs_journal.c			standard
++bsd/hfs_kext/hfs_link.c			standard
++bsd/hfs_kext/hfs_lookup.c			standard
++bsd/hfs_kext/hfs_notification.c			standard
++bsd/hfs_kext/hfs_quota.c			standard
++bsd/hfs_kext/hfs_readwrite.c			standard
++bsd/hfs_kext/hfs_resize.c			standard
++bsd/hfs_kext/hfs_search.c			standard
++bsd/hfs_kext/hfs_vfsops.c			standard
++bsd/hfs_kext/hfs_vfsutils.c			standard
++bsd/hfs_kext/hfs_vnops.c			standard
++bsd/hfs_kext/hfs_xattr.c			standard
++bsd/hfs_kext/rangelist.c			standard
+ 
+ bsd/kern/bsd_init.c			standard
+ ./init_sysent.c				standard
+--- a/bsd/kern/kern_trustcache.c
++++ b/bsd/kern/kern_trustcache.c
+@@ -579,15 +579,13 @@
+ 	allow_legacy_caches = true;
+ #endif
+ 
+-	/* Image4 interface needs to be available */
+-	if (img4if == NULL) {
+-		panic("image4 interface not available");
++	/* BRING-UP (xnulinux): without the closed Image4/AMFI kexts there is no trust cache; load_static_trust_cache() copes with a NULL runtime. */
++	if (img4if == NULL || amfi == NULL) {
++		printf("trust cache: no image4/AMFI interface, runtime disabled (bring-up)\n");
++		trust_cache_rt = NULL;
++		return;
+ 	}
+-
+-	/* AMFI interface needs to be available */
+-	if (amfi == NULL) {
+-		panic("amfi interface not available");
+-	} else if (amfi->TrustCache.version < 2) {
++	if (amfi->TrustCache.version < 2) {
+ 		panic("amfi interface is stale: %u", amfi->TrustCache.version);
+ 	}
+ 
+--- a/bsd/vfs/vfs_subr.c
++++ b/bsd/vfs/vfs_subr.c
+@@ -1199,9 +1199,12 @@
+  */
+ extern int (*mountroot)(void);
+ 
++extern void bringup_hfs_register(void);
++
+ int
+ vfs_mountroot(void)
+ {
++	bringup_hfs_register(); /* BRING-UP (xnulinux): HFS is a separate kext in current XNU */
+ #if CONFIG_MACF
+ 	struct vnode *vp;
+ #endif
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -35,6 +35,11 @@
+ const char * gIOKernelConfigTables =
+     "("
+     "   {"
++    "     'IOClass'         = BringupPlatform;"
++    "     'IOProviderClass' = IOPlatformExpertDevice;"
++    "     'IOProbeScore'    = 100:32;"
++    "   },"
++    "   {"
+     "     'IOClass'         = IOPanicPlatform;"
+     "     'IOProviderClass' = IOPlatformExpertDevice;"
+     "     'IOProbeScore'    = 0:32;"
+--- a/iokit/Kernel/IOService.cpp
++++ b/iokit/Kernel/IOService.cpp
+@@ -5396,7 +5396,10 @@
+ 	bool                wasHiding;
+ 
+ 	iomediaClass = OSMetaClass::getMetaClassWithName(gIOMediaKey);
+-	assert(iomediaClass);
++	/* BRING-UP (xnulinux): no IOStorageFamily kext, hence no IOMedia class: nothing hidden to publish. */
++	if (!iomediaClass) {
++		return;
++	}
+ 
+ 	LOCKWRITENOTIFY();
+ 	wasHiding = gIOServiceHideIOMedia;
+@@ -5449,7 +5452,10 @@
+ 	bool unhide;
+ 
+ 	ioblockstoragedriverClass = OSMetaClass::getMetaClassWithName(gIOBlockStorageDriverKey);
+-	assert(ioblockstoragedriverClass);
++	/* BRING-UP (xnulinux): no IOStorageFamily kext, so no IOBlockStorageDriver class; a RAM-disk root has no media provider anyway. */
++	if (!ioblockstoragedriverClass) {
++		root = NULL;
++	}
+ 
+ 	while (root) {
+ 		if (root->metaCast(ioblockstoragedriverClass)) {
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -1591,6 +1591,10 @@
+ 		return NULL;
+ 	}
+ 
++	if (amfi == NULL) { /* BRING-UP (xnulinux): no AMFI kext, no entitlements */
++		return NULL;
++	}
++
+ 	kern_return_t ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(
+ 		proc,
+ 		entitlement,
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -796,6 +796,23 @@
+ 	}
+ 
+ //
++//	xnulinux bring-up: root on the virtio-blk disk (rd=vb0)
++//
++	if (rdBootVar[0] == 'v' && rdBootVar[1] == 'b' && rdBootVar[2] == '0' && rdBootVar[3] == 0) {
++		extern dev_t vioblk_probe(void);
++		dev_t vd = vioblk_probe();
++		if (vd == (dev_t)-1) {
++			panic("IOFindBSDRoot: rd=vb0 but no virtio-blk device found");
++		}
++		OSSafeReleaseNULL(matching);
++		*root = vd;
++		strlcpy(rootName, "vb0", rootNameSize);
++		IOLog("BSD root: %s, major %d, minor %d\n", rootName, major(*root), minor(*root));
++		*oflags = 0;
++		goto iofrootx;
++	}
++
++//
+ //	Now check if we are trying to root on a memory device
+ //
+ 
+@@ -1578,6 +1595,9 @@
+ 		return false;
+ 	}
+ 
++	if (amfi == NULL) { /* BRING-UP (xnulinux): no AMFI kext, no entitlements */
++		return 0;
++	}
+ 	kern_return_t ret = amfi->OSEntitlements.queryEntitlementStringWithProc(
+ 		proc,
+ 		entitlement,
+@@ -1621,6 +1641,9 @@
+ 		return false;
+ 	}
+ 
++	if (amfi == NULL) { /* BRING-UP (xnulinux): no AMFI kext, no entitlements */
++		return 0;
++	}
+ 	kern_return_t ret = amfi->OSEntitlements.queryEntitlementBooleanWithProc(
+ 		proc,
+ 		entitlement);
+@@ -1651,6 +1674,9 @@
+ 		return false;
+ 	}
+ 
++	if (amfi == NULL) { /* BRING-UP (xnulinux): no AMFI kext, no entitlements */
++		return 0;
++	}
+ 	kern_return_t ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(
+ 		proc,
+ 		entitlement,
+@@ -1701,6 +1727,9 @@
+ 		return NULL;
+ 	}
+ 
++	if (amfi == NULL) { /* BRING-UP (xnulinux): no AMFI kext, no entitlements */
++		return 0;
++	}
+ 	kern_return_t ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(
+ 		proc,
+ 		entitlement,
+@@ -1740,6 +1769,9 @@
+ 		return false;
+ 	}
+ 
++	if (amfi == NULL) { /* BRING-UP (xnulinux): no AMFI kext, no entitlements */
++		return 0;
++	}
+ 	kern_return_t ret = amfi->OSEntitlements.queryEntitlementBooleanWithProc(
+ 		proc,
+ 		entitlement);
+--- a/iokit/conf/files
++++ b/iokit/conf/files
+@@ -81,6 +81,7 @@
+ 
+ iokit/Kernel/IOPlatformExpert.cpp			optional iokitcpp
+ iokit/Kernel/IOPlatformIO.cpp				optional iokitcpp
++iokit/Kernel/BringupPlatform.cpp			optional iokitcpp
+ 
+ iokit/Kernel/IOCPU.cpp					optional iokitcpp
+ iokit/Kernel/IOPlatformActions.cpp			optional iokitcpp
+--- a/libkern/conf/files
++++ b/libkern/conf/files
+@@ -99,6 +99,7 @@
+ libkern/crypto/corecrypto_aes.c			optional crypto
+ libkern/crypto/corecrypto_aesxts.c		optional crypto
+ libkern/crypto/corecrypto_rand.c		optional crypto
++libkern/crypto/bringup_corecrypto.c		optional crypto
+ libkern/crypto/corecrypto_rsa.c		    optional crypto
+ libkern/crypto/corecrypto_chacha20poly1305.c	optional	crypto
+ 
+--- a/libkern/crypto/corecrypto_rand.c
++++ b/libkern/crypto/corecrypto_rand.c
+@@ -30,12 +30,38 @@
+ #include <corecrypto/ccrng.h>
+ #include <libkern/crypto/rand.h>
+ 
++/* BRING-UP ONLY (xnulinux): weak xorshift fallback while no corecrypto kext registered g_crypto_funcs. */
++static uint64_t bringup_state = 0x9e3779b97f4a7c15ULL;
++static uint64_t
++bringup_next(uint64_t *st)
++{
++	uint64_t x = *st ? *st : 0x9e3779b97f4a7c15ULL;
++	x ^= x << 13; x ^= x >> 7; x ^= x << 17;
++	return *st = x;
++}
++static void
++bringup_fill(uint64_t *st, void *out, size_t n)
++{
++	uint8_t *o = out;
++	while (n) {
++		uint64_t r = bringup_next(st);
++		for (size_t i = 0; i < 8 && n; i++, n--) {
++			*o++ = (uint8_t)(r >> (8 * i));
++		}
++	}
++}
++
+ int
+ cc_rand_generate(void *out, size_t outlen)
+ {
+ 	struct ccrng_state *rng_state = NULL;
+ 	int error = -1;
+ 
++	if (!g_crypto_funcs) {
++		bringup_fill(&bringup_state, out, outlen);
++		return 0;
++	}
++
+ 	if (g_crypto_funcs) {
+ 		rng_state = g_crypto_funcs->ccrng_fn(&error);
+ 		if (rng_state != NULL) {
+@@ -58,6 +84,10 @@
+ 	void *random,
+ 	size_t random_size)
+ {
++	if (!g_crypto_funcs) {
++		bringup_fill((uint64_t *)ctx, random, random_size);
++		return;
++	}
+ 	g_crypto_funcs->random_generate_fn(ctx, random, random_size);
+ }
+ 
+@@ -67,12 +97,19 @@
+ 	uint64_t bound,
+ 	uint64_t *random)
+ {
++	if (!g_crypto_funcs) {
++		*random = bound ? bringup_next((uint64_t *)ctx) % bound : 0;
++		return;
++	}
+ 	g_crypto_funcs->random_uniform_fn(ctx, bound, random);
+ }
+ 
+ size_t
+ crypto_random_kmem_ctx_size(void)
+ {
++	if (!g_crypto_funcs) {
++		return sizeof(uint64_t);
++	}
+ 	return g_crypto_funcs->random_kmem_ctx_size_fn();
+ }
+ 
+@@ -80,5 +117,9 @@
+ crypto_random_kmem_init(
+ 	crypto_random_ctx_t ctx)
+ {
++	if (!g_crypto_funcs) {
++		*(uint64_t *)ctx = bringup_next(&bringup_state);
++		return;
++	}
+ 	g_crypto_funcs->random_kmem_init_fn(ctx);
+ }
+--- a/osfmk/prng/prng_random.c
++++ b/osfmk/prng/prng_random.c
+@@ -40,6 +40,7 @@
+ #include <corecrypto/ccdigest_priv.h>
+ #include <corecrypto/ccdrbg.h>
+ #include <corecrypto/cckprng.h>
++#include <kern/startup.h>
+ #include <corecrypto/ccsha2.h>
+ #include <corecrypto/cchmac.h>
+ 
+@@ -322,6 +323,75 @@
+ 	}
+ }
+ 
++/*
++ * BRING-UP ONLY (xnulinux): weak stand-in for the corecrypto kext's kernel PRNG so that
++ * read_random() & friends work without com.apple.kec.corecrypto. NOT cryptographically secure.
++ */
++static uint64_t bringup_prng_state = 0x243f6a8885a308d3ULL;
++static void
++bringup_mix(const void *p, size_t n)
++{
++	const uint8_t *b = p;
++	for (size_t i = 0; i < n; i++) {
++		bringup_prng_state = (bringup_prng_state ^ b[i]) * 0x100000001b3ULL;
++	}
++}
++static void
++bringup_init(struct cckprng_ctx *c, size_t sn, const void *s, size_t nn, const void *nc, cckprng_getentropy ge, void *ga)
++{
++	(void)c; (void)ge; (void)ga;
++	bringup_mix(s, sn);
++	bringup_mix(nc, nn);
++}
++static void
++bringup_init_ge(struct cckprng_ctx *c, unsigned mg, size_t sn, const void *s, size_t nn, const void *nc, cckprng_getentropy ge, void *ga)
++{
++	(void)mg;
++	bringup_init(c, sn, s, nn, nc, ge, ga);
++}
++static void
++bringup_initgen(struct cckprng_ctx *c, unsigned g)
++{
++	(void)c; (void)g;
++}
++static void
++bringup_reseed(struct cckprng_ctx *c, size_t n, const void *s)
++{
++	(void)c;
++	bringup_mix(s, n);
++}
++static void
++bringup_refresh(struct cckprng_ctx *c)
++{
++	(void)c;
++}
++static void
++bringup_generate(struct cckprng_ctx *c, unsigned g, size_t n, void *out)
++{
++	uint8_t *o = out;
++	(void)c; (void)g;
++	while (n) {
++		uint64_t x = bringup_prng_state ? bringup_prng_state : 0x9e3779b97f4a7c15ULL;
++		x ^= x << 13; x ^= x >> 7; x ^= x << 17;
++		bringup_prng_state = x;
++		for (int i = 0; i < 8 && n; i++, n--) {
++			*o++ = (uint8_t)(x >> (8 * i));
++		}
++	}
++}
++static struct cckprng_ctx *const bringup_ctx = (struct cckprng_ctx *)&bringup_prng_state;
++static const struct cckprng_funcs bringup_funcs = {
++	.init = bringup_init, .initgen = bringup_initgen, .reseed = bringup_reseed,
++	.refresh = bringup_refresh, .generate = bringup_generate, .init_with_getentropy = bringup_init_ge,
++};
++__startup_func
++static void
++bringup_prng_register(void)
++{
++	register_and_init_prng(bringup_ctx, &bringup_funcs);
++}
++STARTUP(EARLY_BOOT, STARTUP_RANK_FIRST, bringup_prng_register);
++
+ void
+ read_frandom(void * buffer, u_int numBytes)
+ {
